@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayGuard — Real-Time UPI & Credit Card Fraud Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const PRESETS = {
+      legit: {
+        label: "Normal UPI Coffee (₹250)",
+        data: {
+          user_id: "usr_fibe_1042",
+          channel: "UPI",
+          merchant_category: "FOOD",
+          amount_inr: 250,
+          hour_of_day: 13,
+          tx_velocity_1h: 1,
+          distance_from_home_km: 2.5,
+          device_age_days: 360,
+          is_new_merchant: false,
+          is_international: false,
+        },
+      },
+      challenge: {
+        label: "Late-Night Electronics (₹28,000)",
+        data: {
+          user_id: "usr_fibe_2091",
+          channel: "CREDIT_CARD",
+          merchant_category: "ELECTRONICS",
+          amount_inr: 28000,
+          hour_of_day: 1,
+          tx_velocity_1h: 3,
+          distance_from_home_km: 45,
+          device_age_days: 40,
+          is_new_merchant: true,
+          is_international: false,
+        },
+      },
+      fraud: {
+        label: "High-Velocity Intl Card Drain (₹95,000)",
+        data: {
+          user_id: "usr_fibe_9981",
+          channel: "CREDIT_CARD",
+          merchant_category: "ELECTRONICS",
+          amount_inr: 95000,
+          hour_of_day: 2,
+          tx_velocity_1h: 9,
+          distance_from_home_km: 850,
+          device_age_days: 2,
+          is_new_merchant: true,
+          is_international: true,
+        },
+      },
+    };
+
+    const BADGE_STYLES = {
+      ALLOW: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+      CHALLENGE: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+      BLOCK: "bg-rose-500/20 text-rose-300 border-rose-500/40",
+    };
+
+    function App() {
+      const [token, setToken] = useState("");
+      const [form, setForm] = useState(PRESETS.legit.data);
+      const [result, setResult] = useState(null);
+      const [stats, setStats] = useState(null);
+      const [audit, setAudit] = useState([]);
+      const [metrics, setMetrics] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState("");
+
+      async function authenticate() {
+        const res = await fetch("/auth/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "analyst@fibe.in", password: "fibe-risk-2026" }),
+        });
+        const data = await res.json();
+        setToken(data.access_token);
+        return data.access_token;
+      }
+
+      async function refreshDashboard(activeToken) {
+        const authToken = activeToken || token;
+        if (!authToken) return;
+        const [statsRes, auditRes, metricsRes] = await Promise.all([
+          fetch("/api/v1/audit/stats", { headers: { Authorization: `Bearer ${authToken}` } }),
+          fetch("/api/v1/audit/transactions?limit=10", { headers: { Authorization: `Bearer ${authToken}` } }),
+          fetch("/api/v1/model/metrics"),
+        ]);
+        if (statsRes.ok) setStats(await statsRes.json());
+        if (auditRes.ok) setAudit((await auditRes.json()).transactions || []);
+        if (metricsRes.ok) setMetrics(await metricsRes.json());
+      }
+
+      useEffect(() => {
+        authenticate().then(refreshDashboard).catch((e) => setError(e.message));
+      }, []);
+
+      async function handleScore(e) {
+        e.preventDefault();
+        setLoading(true);
+        setError("");
+        try {
+          const activeToken = token || (await authenticate());
+          const res = await fetch("/api/v1/transactions/score", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({
+              ...form,
+              amount_inr: Number(form.amount_inr),
+              hour_of_day: Number(form.hour_of_day),
+              tx_velocity_1h: Number(form.tx_velocity_1h),
+              distance_from_home_km: Number(form.distance_from_home_km),
+              device_age_days: Number(form.device_age_days),
+            }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          setResult(data);
+          await refreshDashboard(activeToken);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      return (
+        <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
+          <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-5">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                PayGuard <span className="text-indigo-400">Risk Console</span>
+              </h1>
+              <p className="text-sm text-slate-400">
+                Real-Time UPI &amp; Credit Card Fraud Detection · Hybrid ML + Fintech Rules · JWT &amp; SQL Audit
+              </p>
+            </div>
+            {metrics && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800">
+                  ROC-AUC: <strong className="text-emerald-400">{metrics.roc_auc}</strong>
+                </span>
+                <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800">
+                  Precision: <strong className="text-indigo-400">{metrics.precision}</strong>
+                </span>
+                <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800">
+                  Recall: <strong className="text-indigo-400">{metrics.recall}</strong>
+                </span>
+                <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800">
+                  F1: <strong className="text-indigo-400">{metrics.f1_score}</strong>
+                </span>
+              </div>
+            )}
+          </header>
+
+          {stats && (
+            <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs text-slate-400">Total Scored</div>
+                <div className="text-2xl font-bold mt-1">{stats.total_scored}</div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs text-slate-400">Allowed</div>
+                <div className="text-2xl font-bold text-emerald-400 mt-1">{stats.allowed}</div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs text-slate-400">Challenged</div>
+                <div className="text-2xl font-bold text-amber-400 mt-1">{stats.challenged}</div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs text-slate-400">Blocked</div>
+                <div className="text-2xl font-bold text-rose-400 mt-1">{stats.blocked}</div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs text-slate-400">Avg Latency</div>
+                <div className="text-2xl font-bold text-indigo-400 mt-1">{stats.avg_latency_ms} ms</div>
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form onSubmit={handleScore} className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-white">Simulate Transaction</h2>
+                <div className="flex gap-1.5 flex-wrap">
+                  {Object.entries(PRESETS).map(([key, preset]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setForm(preset.data)}
+                      className="text-xs px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+                    >
+                      {key.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Channel</span>
+                  <select
+                    value={form.channel}
+                    onChange={(e) => setForm({ ...form, channel: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="CREDIT_CARD">CREDIT_CARD</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Category</span>
+                  <select
+                    value={form.merchant_category}
+                    onChange={(e) => setForm({ ...form, merchant_category: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  >
+                    {["FOOD", "COMMUTE", "RETAIL", "ELECTRONICS", "TRAVEL", "UTILITIES"].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Amount (INR)</span>
+                  <input
+                    type="number"
+                    value={form.amount_inr}
+                    onChange={(e) => setForm({ ...form, amount_inr: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Hour (0–23)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="23"
+                    value={form.hour_of_day}
+                    onChange={(e) => setForm({ ...form, hour_of_day: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">1h Velocity</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={form.tx_velocity_1h}
+                    onChange={(e) => setForm({ ...form, tx_velocity_1h: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Distance (km)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.distance_from_home_km}
+                    onChange={(e) => setForm({ ...form, distance_from_home_km: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">Device Age (days)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.device_age_days}
+                    onChange={(e) => setForm({ ...form, device_age_days: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs text-slate-400">User ID</span>
+                  <input
+                    type="text"
+                    value={form.user_id}
+                    onChange={(e) => setForm({ ...form, user_id: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2"
+                  />
+                </label>
+              </div>
+
+              <div className="flex gap-6 text-sm pt-1">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.is_new_merchant}
+                    onChange={(e) => setForm({ ...form, is_new_merchant: e.target.checked })}
+                  />
+                  New Merchant
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.is_international}
+                    onChange={(e) => setForm({ ...form, is_international: e.target.checked })}
+                  />
+                  International
+                </label>
+              </div>
+
+              {error && <p className="text-xs text-rose-400">{error}</p>}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white transition"
+              >
+                {loading ? "Scoring..." : "Score Transaction"}
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 space-y-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                <h2 className="font-semibold text-white mb-3">Real-Time Decision</h2>
+                {result ? (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs text-slate-400">{result.transaction_id}</div>
+                        <div className="text-3xl font-bold mt-1">
+                          Risk Score: {result.risk_score}
+                          <span className="text-sm font-normal text-slate-400"> / 100</span>
+                        </div>
+                      </div>
+                      <span className={`px-4 py-1.5 rounded-full border text-sm font-semibold ${BADGE_STYLES[result.decision]}`}>
+                        {result.decision}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-400 flex gap-4">
+                      <span>ML Probability: <strong className="text-slate-200">{(result.ml_probability * 100).toFixed(1)}%</strong></span>
+                      <span>Latency: <strong className="text-slate-200">{result.latency_ms} ms</strong></span>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-400 mb-1.5">Triggered Risk Factors</div>
+                      <ul className="space-y-1 text-sm">
+                        {result.risk_factors.map((f, idx) => (
+                          <li key={idx} className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            {f}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-400">Run a simulation on the left to inspect real-time ML + rule scoring.</p>
+                )}
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 overflow-x-auto">
+                <h2 className="font-semibold text-white mb-3">Recent SQL Audit Log</h2>
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-3">Tx ID</th>
+                      <th className="py-2 pr-3">Channel</th>
+                      <th className="py-2 pr-3">Amount</th>
+                      <th className="py-2 pr-3">Score</th>
+                      <th className="py-2">Decision</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {audit.map((row) => (
+                      <tr key={row.transaction_id}>
+                        <td className="py-2 pr-3 font-mono text-slate-300">{row.transaction_id}</td>
+                        <td className="py-2 pr-3">{row.channel}</td>
+                        <td className="py-2 pr-3">₹{Number(row.amount_inr).toLocaleString()}</td>
+                        <td className="py-2 pr-3">{row.risk_score}</td>
+                        <td className="py-2">
+                          <span className={`px-2 py-0.5 rounded-full border ${BADGE_STYLES[row.decision]}`}>
+                            {row.decision}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {audit.length === 0 && (
+                      <tr>
+                        <td colSpan="5" className="py-4 text-slate-500 text-center">No transactions logged yet.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "dataset_size": 8000,
+  "fraud_rate": 0.1126,
+  "accuracy": 0.9806,
+  "precision": 0.9934,
+  "recall": 0.8333,
+  "f1_score": 0.9063,
+  "roc_auc": 0.9318,
+  "confusion_matrix": {
+    "tn": 1419,
+    "fp": 1,
+    "fn": 30,
+    "tp": 150
+  },
+  "features": [
+    "amount_inr",
+    "hour_of_day",
+    "tx_velocity_1h",
+    "distance_from_home_km",
+    "device_age_days",
+    "is_new_merchant",
+    "is_international",
+    "channel",
+    "merchant_category"
+  ]
+}
